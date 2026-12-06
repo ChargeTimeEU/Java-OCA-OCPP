@@ -48,6 +48,23 @@ public class JSONConfiguration {
   public static final String OCPP2J_CP_MAX_PASSWORD_LENGTH = "OCPP2J_CP_MAX_PASSWORD_LENGTH";
 
   private final HashMap<String, Object> parameters = new HashMap<>();
+  private RawMessageListener rawMessageListener;
+
+  /**
+   * Sets the optional message listener for JSON servers using this configuration.
+   * Configure it before opening the server.
+   *
+   * @param listener the listener, or null to disable observation
+   * @return this configuration
+   */
+  public JSONConfiguration setRawMessageListener(RawMessageListener listener) {
+    this.rawMessageListener = listener;
+    return this;
+  }
+
+  RawMessageListener getRawMessageListener() {
+    return rawMessageListener;
+  }
 
   private JSONConfiguration() {}
 
