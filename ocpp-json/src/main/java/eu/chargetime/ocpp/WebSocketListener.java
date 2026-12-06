@@ -113,7 +113,9 @@ public class WebSocketListener implements Listener {
                       public void relay(String message) {
                         webSocket.send(message);
                       }
-                    });
+                    },
+                    clientHandshake.getResourceDescriptor(),
+                    configuration.getRawMessageListener());
 
             sockets.put(webSocket, receiver);
 

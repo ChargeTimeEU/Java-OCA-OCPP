@@ -31,13 +31,20 @@ import static eu.chargetime.ocpp.ProtocolVersion.OCPP2_0_1;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
 import static org.hamcrest.core.IsNot.not;
+import static org.junit.Assert.assertNotNull;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
+import eu.chargetime.ocpp.JSONConfiguration;
 import eu.chargetime.ocpp.ProtocolVersion;
+import eu.chargetime.ocpp.RawMessageListener;
 import java.net.MalformedURLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -68,7 +75,13 @@ public class OCPP201MultiProtocolIntegrationTest {
   }
 
   private FakeCSMS setupAndStartCSMS(List<ProtocolVersion> protocolVersions) {
-    FakeCSMS csms = new OCPP201MultiProtocolFakeCSMS(protocolVersions);
+    return setupAndStartCSMS(protocolVersions, JSONConfiguration.get());
+  }
+
+  private FakeCSMS setupAndStartCSMS(
+      List<ProtocolVersion> protocolVersions, JSONConfiguration configuration) {
+    FakeCSMS csms = new OCPP201MultiProtocolFakeCSMS(
+        protocolVersions, new OCPP201MultiProtocolDummyHandlers(), configuration);
     csmsList.add(csms);
     csms.startServer();
     try {
@@ -114,6 +127,38 @@ public class OCPP201MultiProtocolIntegrationTest {
     reconnectChargingStation(cs, ocpp16OnlyCSMS);
     assertThat(cs.getProtocolVersion(), is(OCPP1_6));
     cs.sendBootNotification("vendor", "model");
+  }
+
+  @Test
+  public void rawMessageListenerObservesBootNotificationExchange() throws InterruptedException {
+    for (ProtocolVersion version : OCPP2_0_1_FIRST) {
+      LinkedBlockingQueue<String> incoming = new LinkedBlockingQueue<String>();
+      LinkedBlockingQueue<String> outgoing = new LinkedBlockingQueue<String>();
+      JSONConfiguration configuration = JSONConfiguration.get().setRawMessageListener((id, direction, json) -> {
+        if (direction == RawMessageListener.Direction.INCOMING) {
+          incoming.add(json);
+        } else {
+          outgoing.add(json);
+        }
+      });
+      FakeCSMS csms = setupAndStartCSMS(Collections.singletonList(version), configuration);
+      FakeChargingStation station = buildAndConnectChargingStation(Collections.singletonList(version), csms);
+      try {
+        station.sendBootNotification("vendor", "model");
+        String requestText = incoming.poll(5, TimeUnit.SECONDS);
+        String responseText = outgoing.poll(5, TimeUnit.SECONDS);
+        assertNotNull(requestText);
+        assertNotNull(responseText);
+        JsonArray request = JsonParser.parseString(requestText).getAsJsonArray();
+        JsonArray response = JsonParser.parseString(responseText).getAsJsonArray();
+        assertThat(request.get(0).getAsInt(), is(2));
+        assertThat(request.get(2).getAsString(), is("BootNotification"));
+        assertThat(response.get(0).getAsInt(), is(3));
+        assertThat(response.get(1).getAsString(), is(request.get(1).getAsString()));
+      } finally {
+        station.disconnect();
+      }
+    }
   }
 
   @Test

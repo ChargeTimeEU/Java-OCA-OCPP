@@ -25,13 +25,27 @@ package eu.chargetime.ocpp;
    SOFTWARE.
 */
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 public class WebSocketReceiver implements Receiver {
 
+  private static final Logger logger = LoggerFactory.getLogger(WebSocketReceiver.class);
+
   private RadioEvents handler;
-  private WebSocketReceiverEvents receiverEvents;
+  private final WebSocketReceiverEvents receiverEvents;
+  private final String identifier;
+  private final RawMessageListener rawMessageListener;
 
   public WebSocketReceiver(WebSocketReceiverEvents handler) {
-    receiverEvents = handler;
+    this(handler, null, null);
+  }
+
+  WebSocketReceiver(
+      WebSocketReceiverEvents handler, String identifier, RawMessageListener rawMessageListener) {
+    this.receiverEvents = handler;
+    this.identifier = identifier;
+    this.rawMessageListener = rawMessageListener;
   }
 
   @Override
@@ -41,12 +55,25 @@ public class WebSocketReceiver implements Receiver {
   }
 
   void relay(String message) {
+    observe(RawMessageListener.Direction.INCOMING, message);
     handler.receivedMessage(message);
   }
 
   @Override
   public void send(Object message) {
-    receiverEvents.relay(message.toString());
+    String text = message.toString();
+    receiverEvents.relay(text);
+    observe(RawMessageListener.Direction.OUTGOING, text);
+  }
+
+  private void observe(RawMessageListener.Direction direction, String message) {
+    if (rawMessageListener != null) {
+      try {
+        rawMessageListener.onMessage(identifier, direction, message);
+      } catch (RuntimeException ex) {
+        logger.warn("Raw OCPP message listener failed ({})", ex.getClass().getSimpleName());
+      }
+    }
   }
 
   @Override

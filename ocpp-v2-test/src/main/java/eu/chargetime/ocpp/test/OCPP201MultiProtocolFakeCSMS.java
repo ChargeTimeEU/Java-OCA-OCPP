@@ -72,8 +72,15 @@ public class OCPP201MultiProtocolFakeCSMS implements FakeCSMS {
    */
   public OCPP201MultiProtocolFakeCSMS(
       List<ProtocolVersion> protocolVersions, OCPP201MultiProtocolDummyHandlers dummyHandlers) {
+    this(protocolVersions, dummyHandlers, JSONConfiguration.get());
+  }
+
+  OCPP201MultiProtocolFakeCSMS(
+      List<ProtocolVersion> protocolVersions,
+      OCPP201MultiProtocolDummyHandlers dummyHandlers,
+      JSONConfiguration configuration) {
     this.dummyHandlers = dummyHandlers;
-    server = new MultiProtocolJSONServer(protocolVersions);
+    server = new MultiProtocolJSONServer(protocolVersions, configuration);
     if (protocolVersions.contains(OCPP1_6)) {
       server.addFeatureProfile(new ServerCoreProfile(dummyHandlers.createServerCoreEventHandler()));
     }
