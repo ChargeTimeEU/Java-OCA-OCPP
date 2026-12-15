@@ -352,6 +352,17 @@ public class Session implements ISession {
     }
 
     @Override
+    public void onRpcFrameworkError(String id, String errorDescription) {
+      // OCPP-J 1.6 has no RpcFrameworkError; FormationViolation is its code for a message that
+      // does not conform to the PDU structure.
+      communicator.sendCallError(
+          id,
+          null,
+          isLegacyRPC() ? "FormationViolation" : "RpcFrameworkError",
+          errorDescription);
+    }
+
+    @Override
     public void onDisconnected() {
       events.handleConnectionClosed();
     }

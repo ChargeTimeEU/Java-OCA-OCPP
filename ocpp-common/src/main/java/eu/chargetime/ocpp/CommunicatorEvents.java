@@ -91,6 +91,16 @@ public interface CommunicatorEvents {
    */
   void onSend(String id, String action, Object payload);
 
+  /**
+   * Handle a received message that is not a valid RPC message, for example because it is too
+   * short or an element has the wrong type. The handler answers it with a CALLERROR whose error
+   * code is defined by the protocol version in use.
+   *
+   * @param id unique id of the message, or "-1" if it could not be read.
+   * @param errorDescription a longer text to describe the error.
+   */
+  void onRpcFrameworkError(String id, String errorDescription);
+
   /** The connection was disconnected. */
   void onDisconnected();
 

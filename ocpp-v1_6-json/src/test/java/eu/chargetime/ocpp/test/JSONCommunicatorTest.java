@@ -5,7 +5,12 @@ import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.Mockito.*;
 
+import eu.chargetime.ocpp.FeatureRepository;
+import eu.chargetime.ocpp.ISession;
 import eu.chargetime.ocpp.JSONCommunicator;
+import eu.chargetime.ocpp.RadioEvents;
+import eu.chargetime.ocpp.SessionEvents;
+import eu.chargetime.ocpp.SessionFactory;
 import eu.chargetime.ocpp.Transmitter;
 import eu.chargetime.ocpp.model.TestModel;
 import eu.chargetime.ocpp.model.core.BootNotificationConfirmation;
@@ -18,6 +23,8 @@ import java.util.Locale;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
@@ -54,6 +61,7 @@ public class JSONCommunicatorTest {
   private JSONCommunicator communicator;
 
   @Mock private Transmitter transmitter;
+  @Mock private SessionEvents sessionEvents;
 
   @Before
   public void setup() {
@@ -367,6 +375,54 @@ public class JSONCommunicatorTest {
 
     // Then
     verify(transmitter, times(1)).send(anyString());
+  }
+
+  @Test
+  public void receivedMessage_callWithoutPayload_sendsOcpp16FormationViolation()
+      throws Exception {
+    // Given
+    RadioEvents radioEvents = openOcpp16Session();
+
+    // When
+    radioEvents.receivedMessage("[2,\"42\",\"Heartbeat\"]");
+
+    // Then
+    verify(transmitter, times(1))
+        .send(ArgumentMatchers.startsWith("[4,\"42\",\"FormationViolation\","));
+  }
+
+  @Test
+  public void receivedMessage_emptyArray_sendsOcpp16FormationViolation() throws Exception {
+    // Given
+    RadioEvents radioEvents = openOcpp16Session();
+
+    // When
+    radioEvents.receivedMessage("[]");
+
+    // Then
+    verify(transmitter, times(1))
+        .send(ArgumentMatchers.startsWith("[4,\"-1\",\"FormationViolation\","));
+  }
+
+  @Test
+  public void receivedMessage_unknownAction_sendsNotImplemented() throws Exception {
+    // Given
+    RadioEvents radioEvents = openOcpp16Session();
+
+    // When
+    radioEvents.receivedMessage("[2,\"42\",\"Heartbeat\",{}]");
+
+    // Then
+    verify(transmitter, times(1))
+        .send(ArgumentMatchers.startsWith("[4,\"42\",\"NotImplemented\","));
+  }
+
+  private RadioEvents openOcpp16Session() {
+    ISession session = new SessionFactory(new FeatureRepository()).createSession(communicator);
+    session.open(null, sessionEvents);
+    ArgumentCaptor<RadioEvents> radioEvents = ArgumentCaptor.forClass(RadioEvents.class);
+    verify(transmitter).connect(isNull(), radioEvents.capture());
+    return radioEvents.getValue();
   }
 
   private ZonedDateTime createDateTimeInMillis(long dateInMillis) {

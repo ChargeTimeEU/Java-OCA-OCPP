@@ -285,6 +285,17 @@ public abstract class Communicator {
   }
 
   /**
+   * Report a received message that is not a valid RPC message to the event handler, which answers
+   * it with a CALLERROR in the error code of the protocol version in use.
+   *
+   * @param uniqueId the id of the message, or "-1" if it could not be read.
+   * @param errorDescription a associated error description.
+   */
+  protected void rpcFrameworkError(String uniqueId, String errorDescription) {
+    events.onRpcFrameworkError(uniqueId, errorDescription);
+  }
+
+  /**
    * Send a call result error. If offline, the message is thrown away.
    *
    * @param uniqueId the id the receiver expects a response to.
