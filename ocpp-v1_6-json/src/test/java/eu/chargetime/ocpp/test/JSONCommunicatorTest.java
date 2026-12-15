@@ -5,7 +5,9 @@ import static org.hamcrest.CoreMatchers.*;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.Mockito.*;
 
+import eu.chargetime.ocpp.CommunicatorEvents;
 import eu.chargetime.ocpp.JSONCommunicator;
+import eu.chargetime.ocpp.RadioEvents;
 import eu.chargetime.ocpp.Transmitter;
 import eu.chargetime.ocpp.model.TestModel;
 import eu.chargetime.ocpp.model.core.BootNotificationConfirmation;
@@ -18,6 +20,8 @@ import java.util.Locale;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
@@ -54,6 +58,7 @@ public class JSONCommunicatorTest {
   private JSONCommunicator communicator;
 
   @Mock private Transmitter transmitter;
+  @Mock private CommunicatorEvents communicatorEvents;
 
   @Before
   public void setup() {
@@ -367,6 +372,52 @@ public class JSONCommunicatorTest {
 
     // Then
     verify(transmitter, times(1)).send(anyString());
+  }
+
+  @Test
+  public void receivedMessage_call_isPassedOnAsCall() throws Exception {
+    // Given
+    RadioEvents radioEvents = connect();
+
+    // When
+    radioEvents.receivedMessage("[2,\"42\",\"Heartbeat\",{}]");
+
+    // Then
+    verify(communicatorEvents, times(1)).onCall("42", "Heartbeat", "{}");
+    verify(transmitter, never()).send(any());
+  }
+
+  @Test
+  public void receivedMessage_notJson_sendsCallErrorWithIdMinusOne() throws Exception {
+    // Given
+    RadioEvents radioEvents = connect();
+
+    // When
+    radioEvents.receivedMessage("[2,\"42\",\"Heartbeat\",{");
+
+    // Then
+    verify(transmitter, times(1)).send(ArgumentMatchers.startsWith("[4,\"-1\","));
+    verifyNoInteractions(communicatorEvents);
+  }
+
+  @Test
+  public void receivedMessage_notAnArray_sendsCallErrorWithIdMinusOne() throws Exception {
+    // Given
+    RadioEvents radioEvents = connect();
+
+    // When
+    radioEvents.receivedMessage("{\"messageTypeId\":2,\"messageId\":\"42\"}");
+
+    // Then
+    verify(transmitter, times(1)).send(ArgumentMatchers.startsWith("[4,\"-1\","));
+    verifyNoInteractions(communicatorEvents);
+  }
+
+  private RadioEvents connect() {
+    communicator.connect(null, communicatorEvents);
+    ArgumentCaptor<RadioEvents> radioEvents = ArgumentCaptor.forClass(RadioEvents.class);
+    verify(transmitter).connect(isNull(), radioEvents.capture());
+    return radioEvents.getValue();
   }
 
   private ZonedDateTime createDateTimeInMillis(long dateInMillis) {

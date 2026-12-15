@@ -190,10 +190,10 @@ public class JSONCommunicator extends Communicator {
   @Override
   protected Message parse(Object json) {
     Message message;
-    JsonArray array = JsonParser.parseString(json.toString()).getAsJsonArray();
     String messageId = "-1";
 
     try {
+      JsonArray array = JsonParser.parseString(json.toString()).getAsJsonArray();
       messageId = array.get(INDEX_UNIQUEID).getAsString();
       switch (array.get(INDEX_MESSAGEID).getAsInt()) {
         case TYPENUMBER_CALL:
