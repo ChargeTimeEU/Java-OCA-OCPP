@@ -254,4 +254,53 @@ public class SessionTest {
     verify(communicator, times(1))
         .sendCallError(eq(someId), nullable(String.class), anyString(), anyString());
   }
+
+  @Test
+  public void onRpcFrameworkError_ocpp16_sendsFormationViolation() {
+    // Given
+    when(featureRepository.getProtocolVersion()).thenReturn(ProtocolVersion.OCPP1_6);
+
+    // When
+    eventHandler.onRpcFrameworkError("-1", "Some description");
+
+    // Then
+    verify(communicator, times(1))
+        .sendCallError("-1", null, "FormationViolation", "Some description");
+  }
+
+  @Test
+  public void onRpcFrameworkError_noProtocolVersion_sendsFormationViolation() {
+    // When
+    eventHandler.onRpcFrameworkError("-1", "Some description");
+
+    // Then
+    verify(communicator, times(1))
+        .sendCallError("-1", null, "FormationViolation", "Some description");
+  }
+
+  @Test
+  public void onRpcFrameworkError_ocpp201_sendsRpcFrameworkError() {
+    // Given
+    when(featureRepository.getProtocolVersion()).thenReturn(ProtocolVersion.OCPP2_0_1);
+
+    // When
+    eventHandler.onRpcFrameworkError("-1", "Some description");
+
+    // Then
+    verify(communicator, times(1))
+        .sendCallError("-1", null, "RpcFrameworkError", "Some description");
+  }
+
+  @Test
+  public void onRpcFrameworkError_ocpp21_sendsRpcFrameworkError() {
+    // Given
+    when(featureRepository.getProtocolVersion()).thenReturn(ProtocolVersion.OCPP2_1);
+
+    // When
+    eventHandler.onRpcFrameworkError("-1", "Some description");
+
+    // Then
+    verify(communicator, times(1))
+        .sendCallError("-1", null, "RpcFrameworkError", "Some description");
+  }
 }

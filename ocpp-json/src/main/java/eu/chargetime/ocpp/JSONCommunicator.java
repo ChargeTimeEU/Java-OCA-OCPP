@@ -231,7 +231,7 @@ public class JSONCommunicator extends Communicator {
       }
     } catch (Exception e) {
       logger.error("Exception while parsing message: {}", json);
-      sendCallError(messageId, null, "RpcFrameworkError", e.getMessage());
+      rpcFrameworkError(messageId, e.getMessage());
       return null;
     }
 
