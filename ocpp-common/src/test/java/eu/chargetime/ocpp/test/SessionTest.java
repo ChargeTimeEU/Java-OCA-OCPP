@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
@@ -253,5 +254,115 @@ public class SessionTest {
     // TODO uniqueid should not be nullable
     verify(communicator, times(1))
         .sendCallError(eq(someId), nullable(String.class), anyString(), anyString());
+  }
+
+  // A session sends a CALL only once the previous one is no longer outstanding (OCPP-J 1.6 §4.1.1,
+  // OCPP 2.0.1 Part 4 §4.1.1).
+
+  @Test
+  public void sendRequest_whileCallOutstanding_secondCallWaits() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+
+    verify(communicator, times(1)).sendCall(eq("first"), anyString(), nullable(Request.class));
+    verify(communicator, never()).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void sendRequest_previousCallRemoved_sendsNextCall() {
+    session.sendRequest("action", null, "first");
+    session.removeRequest("first");
+    session.sendRequest("action", null, "second");
+
+    InOrder inOrder = inOrder(communicator);
+    inOrder.verify(communicator).sendCall(eq("first"), anyString(), nullable(Request.class));
+    inOrder.verify(communicator).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void removeRequest_outstandingCall_sendsWaitingCall() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+
+    // the promise of the first completed, for instance by the application's response timeout
+    session.removeRequest("first");
+
+    verify(communicator, times(1)).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void removeRequest_waitingCall_isNeverSent() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+    session.sendRequest("action", null, "third");
+
+    session.removeRequest("second");
+    verify(communicator, never()).sendCall(eq("third"), anyString(), nullable(Request.class));
+    session.removeRequest("first");
+
+    verify(communicator, never()).sendCall(eq("second"), anyString(), nullable(Request.class));
+    verify(communicator, times(1)).sendCall(eq("third"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void onCallResult_outstandingCall_sendsWaitingCall() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+
+    eventHandler.onCallResult("first", "action", null);
+
+    verify(communicator, times(1)).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void onCallResult_otherId_keepsCallOutstanding() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+
+    // a late answer to a CALL that is no longer outstanding
+    eventHandler.onCallResult("earlier", "action", null);
+
+    verify(communicator, never()).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void onError_outstandingCall_sendsWaitingCall() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+
+    eventHandler.onError("first", "GenericError", "", null);
+
+    verify(communicator, times(1)).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void onDisconnected_outstandingCall_sendsWaitingCall() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+
+    eventHandler.onDisconnected();
+
+    verify(communicator, times(1)).sendCall(eq("second"), anyString(), nullable(Request.class));
+  }
+
+  @Test
+  public void sendRequest_sendFailsSynchronously_sendsWaitingCallsInOrder() {
+    session.sendRequest("action", null, "first");
+    session.sendRequest("action", null, "second");
+    session.sendRequest("action", null, "third");
+    // not connected: each CALL fails while it is being sent
+    doAnswer(
+            invocation -> {
+              eventHandler.onError(invocation.getArgument(0), "Not connected", "", null);
+              return null;
+            })
+        .when(communicator)
+        .sendCall(anyString(), anyString(), nullable(Request.class));
+
+    session.removeRequest("first");
+
+    InOrder inOrder = inOrder(communicator);
+    inOrder.verify(communicator).sendCall(eq("second"), anyString(), nullable(Request.class));
+    inOrder.verify(communicator).sendCall(eq("third"), anyString(), nullable(Request.class));
   }
 }
