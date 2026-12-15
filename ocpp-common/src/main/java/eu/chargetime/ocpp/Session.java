@@ -34,7 +34,9 @@ import eu.chargetime.ocpp.model.Confirmation;
 import eu.chargetime.ocpp.model.Request;
 import eu.chargetime.ocpp.utilities.MoreObjects;
 import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.ArrayDeque;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -45,6 +47,12 @@ import org.slf4j.LoggerFactory;
 /**
  * Unites outgoing {@link Request} with incoming {@link Confirmation}s or errors. Catches errors and
  * responds with error messages.
+ *
+ * <p>A session has at most one CALL outstanding: a CALL is sent only once the previous one has been
+ * answered (CALLRESULT or CALLERROR), has failed to be sent, has been removed with {@link
+ * #removeRequest(String)} (its promise completed, for instance by the application's response
+ * timeout) or its connection has closed. Requests sent meanwhile wait, in order (OCPP-J 1.6 §4.1.1,
+ * OCPP 2.0.1 Part 4 §4.1.1).
  */
 public class Session implements ISession {
 
@@ -58,6 +66,12 @@ public class Session implements ISession {
   private final Map<String, SimpleImmutableEntry<String, CompletableFuture<Confirmation>>>
       pendingPromises = new ConcurrentHashMap<>();
   private SessionEvents events;
+
+  private final Object callLock = new Object();
+  private final ArrayDeque<WaitingCall> waitingCalls = new ArrayDeque<>();
+  private boolean callOutstanding;
+  private String outstandingCallId;
+  private boolean sendingCalls;
 
   /**
    * Handles required injections.
@@ -105,7 +119,70 @@ public class Session implements ISession {
    * @param uuid unique identification to identify the request
    */
   public void sendRequest(String action, Request payload, String uuid) {
-    communicator.sendCall(uuid, action, payload);
+    synchronized (callLock) {
+      waitingCalls.add(new WaitingCall(action, payload, uuid));
+    }
+    sendWaitingCalls();
+  }
+
+  /**
+   * Sends the next waiting CALL if none is outstanding. A CALL released while this thread is
+   * sending (for instance by a send error reported synchronously) is picked up by the loop here
+   * rather than by recursion.
+   */
+  private void sendWaitingCalls() {
+    synchronized (callLock) {
+      if (sendingCalls) {
+        return;
+      }
+      sendingCalls = true;
+    }
+    while (true) {
+      WaitingCall next;
+      synchronized (callLock) {
+        if (callOutstanding || waitingCalls.isEmpty()) {
+          sendingCalls = false;
+          return;
+        }
+        next = waitingCalls.poll();
+        callOutstanding = true;
+        outstandingCallId = next.uuid;
+      }
+      try {
+        communicator.sendCall(next.uuid, next.action, next.request);
+      } catch (RuntimeException ex) {
+        synchronized (callLock) {
+          sendingCalls = false;
+        }
+        releaseCall(next.uuid);
+        throw ex;
+      }
+    }
+  }
+
+  /**
+   * Ends the outstanding CALL if it has the given id, and sends the next waiting one.
+   *
+   * @param uuid the id of the CALL that is no longer outstanding.
+   */
+  private void releaseCall(String uuid) {
+    synchronized (callLock) {
+      if (!callOutstanding || !Objects.equals(outstandingCallId, uuid)) {
+        return;
+      }
+      callOutstanding = false;
+      outstandingCallId = null;
+    }
+    sendWaitingCalls();
+  }
+
+  /** Ends the outstanding CALL whatever its id: it cannot be answered on another connection. */
+  private void releaseOutstandingCall() {
+    synchronized (callLock) {
+      callOutstanding = false;
+      outstandingCallId = null;
+    }
+    sendWaitingCalls();
   }
 
   /**
@@ -146,6 +223,10 @@ public class Session implements ISession {
    */
   public void removeRequest(String ticket) {
     queue.removeRequest(ticket);
+    synchronized (callLock) {
+      waitingCalls.removeIf(call -> Objects.equals(call.uuid, ticket));
+    }
+    releaseCall(ticket);
   }
 
   /**
@@ -213,6 +294,14 @@ public class Session implements ISession {
 
     @Override
     public void onCallResult(String id, String action, Object payload) {
+      try {
+        handleCallResult(id, action, payload);
+      } finally {
+        releaseCall(id);
+      }
+    }
+
+    private void handleCallResult(String id, String action, Object payload) {
       try {
         Optional<Class<? extends Confirmation>> confirmationTypeOptional = getConfirmationType(id);
 
@@ -307,7 +396,11 @@ public class Session implements ISession {
 
     @Override
     public void onError(String id, String errorCode, String errorDescription, Object payload) {
-      events.handleError(id, errorCode, errorDescription, payload);
+      try {
+        events.handleError(id, errorCode, errorDescription, payload);
+      } finally {
+        releaseCall(id);
+      }
     }
 
     @Override
@@ -353,7 +446,11 @@ public class Session implements ISession {
 
     @Override
     public void onDisconnected() {
-      events.handleConnectionClosed();
+      try {
+        events.handleConnectionClosed();
+      } finally {
+        releaseOutstandingCall();
+      }
     }
 
     @Override
@@ -432,5 +529,17 @@ public class Session implements ISession {
         .add("featureRepository", featureRepository)
         .add("events", events)
         .toString();
+  }
+
+  private static final class WaitingCall {
+    private final String action;
+    private final Request request;
+    private final String uuid;
+
+    private WaitingCall(String action, Request request, String uuid) {
+      this.action = action;
+      this.request = request;
+      this.uuid = uuid;
+    }
   }
 }
